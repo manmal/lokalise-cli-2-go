@@ -214,8 +214,18 @@ var fileDownloadCmd = &cobra.Command{
 		}
 
 		downloadOpts.ReplaceBreaks = &downloadOptsReplaceBreaks
-		downloadOpts.OriginalFilenames = &downloadOptsOriginalFilenames
 		downloadOpts.IncludeDescription = &downloadOptsIncludeDescription
+
+		// The xcstrings format (Apple String Catalog) produces a single file that
+		// contains all languages, so it is incompatible with the
+		// original_filenames=true default (which tries to map keys back to their
+		// original per-language files). When original-filenames was not explicitly
+		// set by the user, override the default to false for xcstrings to avoid a
+		// server-side 500 error.
+		if downloadOpts.Format == "xcstrings" && !checkFlag(cmd.Flags(), "original-filenames") {
+			downloadOptsOriginalFilenames = false
+		}
+		downloadOpts.OriginalFilenames = &downloadOptsOriginalFilenames
 
 		// async export processed separately
 		if downloadAsync {

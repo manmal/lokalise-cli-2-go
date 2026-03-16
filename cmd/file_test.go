@@ -243,3 +243,125 @@ func TestAsyncFileDownload_Error(t *testing.T) {
 	log.SetOutput(originalOutput)
 	defer os.RemoveAll(outputDir)
 }
+
+func TestFileDownload_XCStringsDefaultOriginalFilenamesFalse(t *testing.T) {
+	// When downloading xcstrings format without explicitly setting
+	// --original-filenames, the CLI should send original_filenames=false
+	// because xcstrings is a single-file multi-language format that is
+	// incompatible with original_filenames=true (which causes a 500 error
+	// on the server). See https://github.com/lokalise/lokalise-cli-2-go/issues/206
+	client, mux, serverUrl, teardown := setup()
+	defer teardown()
+
+	outputDir, err := os.MkdirTemp("", "lokalise-cli-2-go-test")
+	if err != nil {
+		t.Fatal("Failed to create temporary directory:", err)
+	}
+	defer os.RemoveAll(outputDir)
+
+	mux.HandleFunc(
+		fmt.Sprintf("/api2/projects/%s/files/download", testProjectID),
+		func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			testMethod(t, r, "POST")
+			testHeader(t, r, "X-Api-Token", testApiToken)
+
+			// original_filenames must be false for xcstrings format
+			data := `{
+				"format": "xcstrings",
+				"original_filenames": false,
+				"include_description": true,
+				"replace_breaks": true
+			}`
+
+			req := new(bytes.Buffer)
+			_ = json.Compact(req, []byte(data))
+
+			testBody(t, r, req.String())
+
+			_, _ = fmt.Fprint(w, `{
+				"project_id": "`+testProjectID+`",
+				"bundle_url": "`+serverUrl+`/objects/export-file.zip"
+			}`)
+		})
+
+	mux.HandleFunc(
+		"/objects/export-file.zip",
+		func(w http.ResponseWriter, r *http.Request) {
+			zipHandler(w)
+		})
+
+	// Reset global state that may leak from prior tests (e.g. --async from
+	// TestAsyncFileDownload_Error), because cobra does not reset flag-bound
+	// variables when they are absent from the new args.
+	downloadAsync = false
+
+	args := []string{"file", "download", "--dest=" + outputDir, "--unzip-to=" + outputDir, "--format=xcstrings", "--project-id=" + testProjectID}
+	rootCmd.SetArgs(args)
+	fileDownloadCmd.PreRun = func(cmd *cobra.Command, args []string) {
+		Api = client
+	}
+
+	cmdErr := rootCmd.Execute()
+	if cmdErr != nil {
+		t.Errorf("Expected no error, but got %q", cmdErr)
+	}
+}
+
+func TestFileDownload_XCStringsExplicitOriginalFilenamesTrue(t *testing.T) {
+	// When the user explicitly passes --original-filenames=true with
+	// xcstrings format, the CLI should respect that choice and send true.
+	client, mux, serverUrl, teardown := setup()
+	defer teardown()
+
+	outputDir, err := os.MkdirTemp("", "lokalise-cli-2-go-test")
+	if err != nil {
+		t.Fatal("Failed to create temporary directory:", err)
+	}
+	defer os.RemoveAll(outputDir)
+
+	mux.HandleFunc(
+		fmt.Sprintf("/api2/projects/%s/files/download", testProjectID),
+		func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			testMethod(t, r, "POST")
+			testHeader(t, r, "X-Api-Token", testApiToken)
+
+			// User explicitly set original_filenames=true, so it stays true
+			data := `{
+				"format": "xcstrings",
+				"original_filenames": true,
+				"include_description": true,
+				"replace_breaks": true
+			}`
+
+			req := new(bytes.Buffer)
+			_ = json.Compact(req, []byte(data))
+
+			testBody(t, r, req.String())
+
+			_, _ = fmt.Fprint(w, `{
+				"project_id": "`+testProjectID+`",
+				"bundle_url": "`+serverUrl+`/objects/export-file.zip"
+			}`)
+		})
+
+	mux.HandleFunc(
+		"/objects/export-file.zip",
+		func(w http.ResponseWriter, r *http.Request) {
+			zipHandler(w)
+		})
+
+	downloadAsync = false
+
+	args := []string{"file", "download", "--dest=" + outputDir, "--unzip-to=" + outputDir, "--format=xcstrings", "--original-filenames=true", "--project-id=" + testProjectID}
+	rootCmd.SetArgs(args)
+	fileDownloadCmd.PreRun = func(cmd *cobra.Command, args []string) {
+		Api = client
+	}
+
+	cmdErr := rootCmd.Execute()
+	if cmdErr != nil {
+		t.Errorf("Expected no error, but got %q", cmdErr)
+	}
+}
